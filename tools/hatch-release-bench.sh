@@ -8,7 +8,7 @@
 set -u
 HOST="${1:?usage: hatch-release-bench.sh <battery|jvm|jolt|jank|cljs|lpy|browser> [workdir]}"
 WORK="${2:-$HOME/cohost-0932-$HOST}"
-EVE_SHA="${EVE_SHA:-1cd9da7f9b07fea7b9651ee9ce24e03c2de29c22}"   # override for a baseline run (e.g. 0.9.3.1 = 12d37edf)
+EVE_SHA="${EVE_SHA:-b63e3f3c67d99f9ab0a695e73c15c0fbb1487f74}"   # override for a baseline run (e.g. 0.9.3.1 = 12d37edf)
 COHOST_REF="${COHOST_REF:-}"   # empty = release/cohost-on-eve-0932 tip; a sha checks that commit out (baseline runs)
 BOX="${BOX:-$(hostname -s)}"   # label for banked file names (was hard-coded "hatch" even on other boxes)
 mkdir -p "$WORK"; exec > >(tee "$WORK/run-$HOST.log") 2>&1

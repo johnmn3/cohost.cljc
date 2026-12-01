@@ -1,10 +1,10 @@
 #!/bin/bash
 # hatch-phase0.sh [workdir] — Phase-0 hosting probe + two-body gate (JVM + basilisp) at the 0932 pin.
 # Probes: atom.broker lane-m/cohost-on-eve-0931 (multi-bodied/probe); its eve/ subtree is REPLACED by
-# SeniorCareMarket/eve @ 1cd9da7f (the probes read $REPO/eve); cohost = release/cohost-on-eve-0932
+# SeniorCareMarket/eve @ b63e3f3c (the probes read $REPO/eve); cohost = release/cohost-on-eve-0932
 # (carries the list* one-liner, so no scratch patching).
 set -u
-WORK="${1:-$HOME/cohost-0932-phase0}"; EVE_SHA=1cd9da7f9b07fea7b9651ee9ce24e03c2de29c22
+WORK="${1:-$HOME/cohost-0932-phase0}"; EVE_SHA=b63e3f3c67d99f9ab0a695e73c15c0fbb1487f74
 mkdir -p "$WORK"; exec > >(tee "$WORK/phase0.log") 2>&1
 echo "== phase0 start $(date -Is) box=$(hostname) load1_at_start=$(cut -d' ' -f1 /proc/loadavg)"
 cd "$WORK"
