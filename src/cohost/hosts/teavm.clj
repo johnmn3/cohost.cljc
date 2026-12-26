@@ -175,6 +175,7 @@
    :delay? (fn [x] (delay? x))
    :reduced? (fn [x] (reduced? x))
    :deref? (fn [x] (instance? clojure.lang.IDeref x))
+   :blocking-deref? (fn [x] (instance? clojure.lang.IBlockingDeref x))
    :pending? (fn [x] (instance? clojure.lang.IPending x))
    :char? (fn [x] (char? x))
    :regex? (fn [x] (instance? java.util.regex.Pattern x))

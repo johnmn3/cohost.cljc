@@ -255,6 +255,8 @@
    ["a self-calling fn given a double" "(let [f (fn fib [n] (if (< n 2) n (+ (fib (dec n)) (fib (- n 2)))))] [(f 20) (f 20.5)])" [6765 12238.0]]
    ["a param guessed long beside a long, given longs and doubles" "(let [f (fn [i j] (/ 1.0 (+ (* (+ i j) 0.5) i)))] [(f 1 1) (f 1.5 0.5)])" [0.5 0.4]]
    ["a param guessed double beside a double, given a long" "(let [f (fn [x] (* x 2.5))] [(f 2) (f 0.5)])" [5.0 1.25]]
+   ;; a future is a java.util.concurrent.Future, whoever made it: the host, or the thread layer
+   ["a future's class and methods" "(let [f (future 5)] [@f (.get f) (instance? java.util.concurrent.Future f) (instance? java.util.concurrent.Future {:a 1}) (.isDone f) (.isCancelled f) (.cancel f true)])" [5 5 true false true false false]]
    ;; D-11: cohost picks each #? branch by the target's ranking of the keys
    ;; (:clj, then :default, on every target today), not by source order
    ["#? the :clj branch over :cljs and :default" "#?(:cljs 1 :clj 2 :default 3)" 2]

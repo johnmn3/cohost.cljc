@@ -224,6 +224,7 @@
    :delay?          [['x] "is x a delay?"]
    :reduced?        [['x] "is x a reduced wrapper?"]
    :deref?          [['x] "anything deref works on"]
+   :blocking-deref? [['x] "is x an IBlockingDeref (a future, a promise: deref takes a time-out)? nil: :deref? answers for it"]
    :pending?        [['x] "delay, lazy seq, future, promise"]
    :char?           [['x] "is x a char? (where chars are one-character strings: such a string)"]
    :regex?          [['x] "is x a compiled regex?"]
@@ -551,6 +552,7 @@ namespace cohost_err {
     :delay? (fn [_] false)
     :reduced? (fn [x] (reduced? x))
     :deref? (fn [_] false)
+    :blocking-deref? nil
     :pending? (fn [_] false)
     :char? (fn [_] false)
     :regex? (fn [_] false)

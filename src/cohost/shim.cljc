@@ -55,6 +55,7 @@
 (def ^:private h-exception? (host/capability :exception?))
 (def ^:private h-regex? (host/capability :regex?))
 (def ^:private h-deref? (host/capability :deref?))
+(def ^:private h-blocking-deref? (or (host/capability :blocking-deref?) h-deref?))
 (def ^:private h-bigint? (host/capability :bigint?))
 (def ^:private h-volatile? (host/capability :volatile?))
 (def ^:private h-reduced? (host/capability :reduced?))
@@ -139,6 +140,17 @@
   "The host core's own fn for `sym` when it has one, else `fallback`."
   [sym fallback]
   (if-let [v (host/resolve-core sym)] (host/var-root v) fallback))
+
+;; a future the host's own future-call made: cohost.core's future-call is the host's where it has one, and
+;; the thread layer's future-value? knows only the layer's own
+(def ^:private h-future? (host-fn 'future? (constantly false)))
+(def ^:private h-future-done? (host-fn 'future-done? nil))
+(def ^:private h-future-cancel (host-fn 'future-cancel nil))
+(def ^:private h-future-cancelled? (host-fn 'future-cancelled? nil))
+(defn- wait-ms
+  "A timed get's wait in milliseconds: n of the TimeUnit `unit` (TimeUnit-SECONDS … below)."
+  [n unit]
+  (case unit :seconds (* 1000 n) :nanoseconds (quot n 1000000) n))
 
 (def ^:private hc
   "The host's chunked seqs (adapter :chunks), or nil: the stock chunked
@@ -238,6 +250,7 @@
     clojure.lang.Atom [clojure.lang.IAtom clojure.lang.IAtom2 clojure.lang.IRef clojure.lang.IReference clojure.lang.IDeref clojure.lang.IMeta java.lang.Object]
     clojure.lang.Delay [clojure.lang.IDeref clojure.lang.IPending java.lang.Object]
     clojure.lang.Volatile [clojure.lang.IDeref java.lang.Object]
+    clojure.core$future_call$reify [clojure.lang.IDeref clojure.lang.IBlockingDeref clojure.lang.IPending java.util.concurrent.Future java.lang.Object]
     clojure.lang.Reduced [clojure.lang.IDeref java.lang.Object]
     clojure.lang.AFunction [clojure.lang.Fn clojure.lang.IFn clojure.lang.IObj clojure.lang.IMeta java.lang.Runnable java.util.concurrent.Callable java.util.Comparator java.lang.Object]
     clojure.lang.MultiFn [clojure.lang.IFn java.lang.Object]
@@ -667,14 +680,16 @@
    'clojure.lang.IFn #(and (host/ifn?* %)
                            (not (and (memory/eve-backed? %) (= :list (memory/eve-kind %)))))
    'clojure.lang.Fn host/host-fn?
-   'clojure.lang.IObj #(or (jank-impl? % :name) (and (not (cohost-inst? %)) (or (and (coll? %) (not (and host-has-map-entry? (host-map-entry? %)))) (symbol? %) (fn? %))))
-   'clojure.lang.IMeta #(or (jank-impl? % :name) (and (not (cohost-inst? %)) (or (coll? %) (symbol? %) (fn? %) (h-var? %) (h-namespace? %) (h-atom? %))))
+   'clojure.lang.IObj #(or (jank-impl? % :name) (and (not (cohost-inst? %)) (or (and (coll? %) (not (and host-has-map-entry? (host-map-entry? %)))) (symbol? %) (fn? %)
+                                                                                        ;; a promise is an IFn and no fn
+                                                                                        (and (h-pending? %) (host/ifn?* %)))))
+   'clojure.lang.IMeta #(or (jank-impl? % :name) (and (not (cohost-inst? %)) (or (coll? %) (symbol? %) (fn? %) (h-var? %) (h-namespace? %) (h-atom? %) (and (h-pending? %) (host/ifn?* %)))))
    'clojure.lang.IReference #(or (h-var? %) (h-namespace? %) (h-atom? %))
    'clojure.lang.IRef #(or (h-var? %) (h-atom? %))
    ;; the thread layer's futures and promises are blocking derefs, its
    ;; agents plain derefs: stock deref branches on exactly these
    'clojure.lang.IDeref #(or (h-deref? %) (atom-layer/atom-value? %) (thread/future-value? %) (thread/promise-value? %) (thread/agent-value? %) (and (proxy-value? %) (contains? (set (:supers %)) 'clojure.lang.IDeref)))
-   'clojure.lang.IBlockingDeref #(or (h-deref? %) (thread/future-value? %) (thread/promise-value? %))
+   'clojure.lang.IBlockingDeref #(or (h-blocking-deref? %) (thread/future-value? %) (thread/promise-value? %))
    'clojure.lang.IPending #(or (h-pending? %) (thread/future-value? %) (thread/promise-value? %))
    ;; sorted collections have no transient form
    'clojure.lang.IEditableCollection #(and (or (vector? %) (map? %) (set? %)) (not (h-sorted? %)) (not (host-record? %)))
@@ -728,7 +743,7 @@
    'java.util.regex.Matcher (constantly false)
    'java.lang.Runnable fn?
    'java.util.concurrent.Callable fn?
-   'java.util.concurrent.Future (constantly false)
+   'java.util.concurrent.Future #(boolean (or (thread/future-value? %) (h-future? %)))
    'java.lang.Class #(class-token? %)
    'java.lang.Throwable h-exception?
    'java.lang.Object some?})
@@ -4018,16 +4033,34 @@
                              :else (str (nn a) b))))
 (def -nth (fn ([x i] (if (memory/eve-backed? x) (memory/nth-of x i) (nth x i)))
             ([x i nf] (if (memory/eve-backed? x) (memory/nth-of x i nf) (nth x i nf)))))
-(def -get (fn [x & args] (cond (h-var? x) (host/var-root x)
+(def -get (fn [x & args] (cond ;; get within a time is Future's alone: core's deref-future hands it whatever a timed deref
+                               ;; was given. MEASURED before (2026-12-26, ValueScript): (deref (atom 5) 20 :late)
+                               ;; answered 5 and (deref {:a 1} 20 :late) :milliseconds; stock throws both
+                               (and (next args) (#{:milliseconds :seconds :nanoseconds} (second args))
+                                    (not (or (thread/future-value? x) (thread/promise-value? x) (h-future? x))))
+                               (throw (if (nil? x)
+                                        (host/ex* 'java.lang.NullPointerException "Cannot invoke \"java.util.concurrent.Future.get(long, java.util.concurrent.TimeUnit)\" because the target is null")
+                                        (host/ex* 'java.lang.ClassCastException
+                                                  (str "class " (class-of x) " cannot be cast to class java.util.concurrent.Future"))))
+                               (h-var? x) (host/var-root x)
                                (h-atom? x) (if (atom-layer/atom-value? x) (atom-layer/deref-atom x) (deref x))
                                (host/mlist? x) (nth @(:state x) (first args))
                                ;; a layer future or promise: Future.get (this
                                ;; is also how stock deref reaches them, through
                                ;; core's deref-future); with arguments the
-                               ;; first is read as a millisecond timeout
-                               ;; (the TimeUnit argument is not modeled)
+                               ;; first is the wait, the second its TimeUnit
                                (or (thread/future-value? x) (thread/promise-value? x))
-                               (apply thread/get-future x args)
+                               (if (seq args)
+                                 (thread/get-future x (wait-ms (first args) (second args)))
+                                 (thread/get-future x))
+                               ;; the host's own future: get, or get within a time (a map's .get takes one argument)
+                               (and (not= 1 (count args)) (h-future? x))
+                               (if (seq args)
+                                 (let [v #?(:cljs (deref x) :default (deref x (wait-ms (first args) (second args)) ::timed-out))]
+                                   (if (= ::timed-out v)
+                                     (throw (host/ex* 'java.util.concurrent.TimeoutException nil nil))
+                                     v))
+                                 (deref x))
                                ;; cohost.http's Optional (HttpHeaders.firstValue)
                                (http/is? :cohost.http/optional x) (http/optional-get x)
                                (transient-value? x) (apply memory/t-get x args)
@@ -4231,8 +4264,10 @@
 (def -tryLock (http-member "tryLock" {:cohost.shim/reentrant-lock (fn [x & _args] (lock-try! x))}))
 (def -isLocked (http-member "isLocked" {:cohost.shim/reentrant-lock (fn [x] (some? (:owner @(:state x))))}))
 (def -isHeldByCurrentThread (http-member "isHeldByCurrentThread" {:cohost.shim/reentrant-lock (fn [x] (identical? (Thread-currentThread) (:owner @(:state x))))}))
-(def -cancel (fn [x & _args] (if (thread/future-value? x)
-                               (thread/future-cancel x)
+(def -cancel (fn [x & _args] (cond
+                               (thread/future-value? x) (thread/future-cancel x)
+                               (h-future? x) (h-future-cancel x)
+                               :else
                                (throw (host/ex* 'java.lang.ClassCastException (str "class " (class-of x) " cannot be cast to class java.util.concurrent.Future"))))))
 (def -countDown (fn [x] (if (thread/latch-value? x)
                           (thread/count-down x)
@@ -4707,8 +4742,8 @@
                          (swap! (mf-state mf) update-in [:prefers x] (fnil conj #{}) y)
                          mf))))
 (def -getMethod (fn [mf dv] (if (host-mf? mf) (host/multifn-op mf :get [dv]) (mf-find-method @(mf-state mf) dv))))
-(def -isDone (fn [x] (if (thread/future-value? x) (thread/future-done? x) true)))
-(def -isCancelled (fn [x] (if (thread/future-value? x) (thread/future-cancelled? x) false)))
+(def -isDone (fn [x] (cond (thread/future-value? x) (thread/future-done? x) (h-future? x) (h-future-done? x) :else true)))
+(def -isCancelled (fn [x] (cond (thread/future-value? x) (thread/future-cancelled? x) (h-future? x) (h-future-cancelled? x) :else false)))
 
 (def monitor-enter (fn [_] nil))
 (def monitor-exit (fn [_] nil))
